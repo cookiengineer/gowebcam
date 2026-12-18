@@ -35,40 +35,31 @@ type Camera struct {
 }
 
 type Recording struct {
-	Directory      string
-	SegmentMinutes int
-	KeepLocalDays  int
-	MinFreeMB      int
-	Faststart      bool
+	Directory     string
+	KeepLocalDays int
+	FreeSpace     string
+	Faststart     bool
 }
 
 type Motion struct {
-	Enabled              bool
-	Width                int
-	Height               int
-	FPS                  int
-	ThresholdPercent     float64
-	PixelThreshold       int
-	CooldownSeconds      int
-	WarmupSeconds        int
-	MinMotionFrames      int
-	FrameTimeoutSeconds  int
-	FrozenRestartSeconds int
-	IdleRestartMinutes   int
+	Width            int
+	Height           int
+	FPS              int
+	ThresholdPercent float64
+	CooldownSeconds  int
+	MotionForFrames  int
 }
 
 type Storage struct {
-	Host             string
-	Port             int
-	User             string
-	RemoteDir        string
-	KeyFile          string
-	KnownHosts       string
-	StateFile        string
-	Verify           string // size, sha256
-	ReconcileMinutes int
-	RetryMinSeconds  int
-	RetryMaxSeconds  int
+	Host            string
+	Port            int
+	User            string
+	RemoteDir       string
+	KeyFile         string
+	KnownHosts      string
+	StateFile       string
+	Verify          string // size, sha256
+	RetryForSeconds int
 }
 
 type Network struct {
@@ -89,6 +80,33 @@ type Logging struct {
 }
 
 var bitratePattern = regexp.MustCompile(`^[0-9]+[kKmM]?$`)
+var byteSizePattern = regexp.MustCompile(`(?i)^\s*([0-9]+)\s*(MB|GB|TB)\s*$`)
+
+// ParseByteSize parses values such as 1MB, 2gb or 1TB. Units are
+// case-insensitive and use binary multiples (1024).
+func ParseByteSize(value string) (uint64, error) {
+	m := byteSizePattern.FindStringSubmatch(value)
+	if m == nil {
+		return 0, fmt.Errorf("must look like 1MB, 2GB or 1TB")
+	}
+	n, err := strconv.ParseUint(m[1], 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid size %q", value)
+	}
+	var mult uint64
+	switch strings.ToUpper(m[2]) {
+	case "MB":
+		mult = 1024 * 1024
+	case "GB":
+		mult = 1024 * 1024 * 1024
+	case "TB":
+		mult = 1024 * 1024 * 1024 * 1024
+	}
+	if n > ^uint64(0)/mult {
+		return 0, fmt.Errorf("size %q is too large", value)
+	}
+	return n * mult, nil
+}
 
 func Default() *Config {
 	return &Config{
@@ -103,38 +121,29 @@ func Default() *Config {
 			Bitrate:     "4M",
 		},
 		Recording: Recording{
-			Directory:      "/opt/webcamd",
-			SegmentMinutes: 10,
-			KeepLocalDays:  3,
-			MinFreeMB:      1000,
-			Faststart:      true,
+			Directory:     "/opt/webcamd",
+			KeepLocalDays: 7,
+			FreeSpace:     "1GB",
+			Faststart:     true,
 		},
 		Motion: Motion{
-			Enabled:              true,
-			Width:                160,
-			Height:               120,
-			FPS:                  5,
-			ThresholdPercent:     1.5,
-			PixelThreshold:       25,
-			CooldownSeconds:      60,
-			WarmupSeconds:        3,
-			MinMotionFrames:      2,
-			FrameTimeoutSeconds:  10,
-			FrozenRestartSeconds: 60,
-			IdleRestartMinutes:   10,
+			Width:            160,
+			Height:           120,
+			FPS:              5,
+			ThresholdPercent: 1.5,
+			CooldownSeconds:  60,
+			MotionForFrames:  2,
 		},
 		Storage: Storage{
-			Host:             "127.0.0.1",
-			Port:             22,
-			User:             "admin",
-			RemoteDir:        "/home/admin/Webcam_Backup",
-			KeyFile:          "/etc/webcamd/id_ed25519",
-			KnownHosts:       "/etc/webcamd/known_hosts",
-			StateFile:        "/var/lib/webcamd/state.json",
-			Verify:           "size",
-			ReconcileMinutes: 5,
-			RetryMinSeconds:  5,
-			RetryMaxSeconds:  300,
+			Host:            "127.0.0.1",
+			Port:            22,
+			User:            "admin",
+			RemoteDir:       "/home/admin/Webcam_Backup",
+			KeyFile:         "/etc/webcamd/id_ed25519",
+			KnownHosts:      "/etc/webcamd/known_hosts",
+			StateFile:       "/var/lib/webcamd/state.json",
+			Verify:          "size",
+			RetryForSeconds: 300,
 		},
 		Network: Network{
 			Enabled:                  false,
@@ -170,23 +179,16 @@ func Load(path string) (*Config, error) {
 	cfg.Camera.Bitrate = l.str("camera", "bitrate", cfg.Camera.Bitrate)
 
 	cfg.Recording.Directory = l.str("recording", "directory", cfg.Recording.Directory)
-	cfg.Recording.SegmentMinutes = l.integer("recording", "segment_minutes", cfg.Recording.SegmentMinutes)
 	cfg.Recording.KeepLocalDays = l.integer("recording", "keep_local_days", cfg.Recording.KeepLocalDays)
-	cfg.Recording.MinFreeMB = l.integer("recording", "min_free_mb", cfg.Recording.MinFreeMB)
+	cfg.Recording.FreeSpace = l.str("recording", "free_space", cfg.Recording.FreeSpace)
 	cfg.Recording.Faststart = l.boolean("recording", "faststart", cfg.Recording.Faststart)
 
-	cfg.Motion.Enabled = l.boolean("motion", "enabled", cfg.Motion.Enabled)
 	cfg.Motion.Width = l.integer("motion", "width", cfg.Motion.Width)
 	cfg.Motion.Height = l.integer("motion", "height", cfg.Motion.Height)
 	cfg.Motion.FPS = l.integer("motion", "fps", cfg.Motion.FPS)
 	cfg.Motion.ThresholdPercent = l.float("motion", "threshold_percent", cfg.Motion.ThresholdPercent)
-	cfg.Motion.PixelThreshold = l.integer("motion", "pixel_threshold", cfg.Motion.PixelThreshold)
 	cfg.Motion.CooldownSeconds = l.integer("motion", "cooldown_seconds", cfg.Motion.CooldownSeconds)
-	cfg.Motion.WarmupSeconds = l.integer("motion", "warmup_seconds", cfg.Motion.WarmupSeconds)
-	cfg.Motion.MinMotionFrames = l.integer("motion", "min_motion_frames", cfg.Motion.MinMotionFrames)
-	cfg.Motion.FrameTimeoutSeconds = l.integer("motion", "frame_timeout_seconds", cfg.Motion.FrameTimeoutSeconds)
-	cfg.Motion.FrozenRestartSeconds = l.integer("motion", "frozen_restart_seconds", cfg.Motion.FrozenRestartSeconds)
-	cfg.Motion.IdleRestartMinutes = l.integer("motion", "idle_restart_minutes", cfg.Motion.IdleRestartMinutes)
+	cfg.Motion.MotionForFrames = l.integer("motion", "motion_for_frames", cfg.Motion.MotionForFrames)
 
 	cfg.Storage.Host = l.str("storage", "host", cfg.Storage.Host)
 	cfg.Storage.Port = l.integer("storage", "port", cfg.Storage.Port)
@@ -196,9 +198,7 @@ func Load(path string) (*Config, error) {
 	cfg.Storage.KnownHosts = l.str("storage", "known_hosts", cfg.Storage.KnownHosts)
 	cfg.Storage.StateFile = l.str("storage", "state_file", cfg.Storage.StateFile)
 	cfg.Storage.Verify = l.str("storage", "verify", cfg.Storage.Verify)
-	cfg.Storage.ReconcileMinutes = l.integer("storage", "reconcile_minutes", cfg.Storage.ReconcileMinutes)
-	cfg.Storage.RetryMinSeconds = l.integer("storage", "retry_min_seconds", cfg.Storage.RetryMinSeconds)
-	cfg.Storage.RetryMaxSeconds = l.integer("storage", "retry_max_seconds", cfg.Storage.RetryMaxSeconds)
+	cfg.Storage.RetryForSeconds = l.integer("storage", "retry_for_seconds", cfg.Storage.RetryForSeconds)
 
 	cfg.Network.Enabled = l.boolean("network", "enabled", cfg.Network.Enabled)
 	cfg.Network.Interface = l.str("network", "interface", cfg.Network.Interface)
@@ -257,14 +257,11 @@ func (c *Config) Validate() error {
 	if !filepath.IsAbs(c.Recording.Directory) {
 		add("recording.directory must be absolute")
 	}
-	if c.Recording.SegmentMinutes < 1 || c.Recording.SegmentMinutes > 240 {
-		add("recording.segment_minutes must be between 1 and 240")
-	}
 	if c.Recording.KeepLocalDays < 0 {
 		add("recording.keep_local_days must not be negative")
 	}
-	if c.Recording.MinFreeMB < 0 {
-		add("recording.min_free_mb must not be negative")
+	if _, err := ParseByteSize(c.Recording.FreeSpace); err != nil {
+		add("recording.free_space: %v", err)
 	}
 
 	if c.Motion.Width < 16 || c.Motion.Width > 1920 || c.Motion.Height < 16 || c.Motion.Height > 1080 {
@@ -276,26 +273,11 @@ func (c *Config) Validate() error {
 	if c.Motion.ThresholdPercent <= 0 || c.Motion.ThresholdPercent > 100 {
 		add("motion.threshold_percent must be between 0 and 100")
 	}
-	if c.Motion.PixelThreshold < 0 || c.Motion.PixelThreshold > 255 {
-		add("motion.pixel_threshold must be between 0 and 255")
-	}
 	if c.Motion.CooldownSeconds < 0 {
 		add("motion.cooldown_seconds must not be negative")
 	}
-	if c.Motion.WarmupSeconds < 0 {
-		add("motion.warmup_seconds must not be negative")
-	}
-	if c.Motion.MinMotionFrames < 1 {
-		add("motion.min_motion_frames must be at least 1")
-	}
-	if c.Motion.FrameTimeoutSeconds < 0 {
-		add("motion.frame_timeout_seconds must not be negative")
-	}
-	if c.Motion.FrozenRestartSeconds < 0 {
-		add("motion.frozen_restart_seconds must not be negative")
-	}
-	if c.Motion.IdleRestartMinutes < 0 {
-		add("motion.idle_restart_minutes must not be negative")
+	if c.Motion.MotionForFrames < 1 {
+		add("motion.motion_for_frames must be at least 1")
 	}
 
 	if c.Storage.Host == "" {
@@ -324,11 +306,8 @@ func (c *Config) Validate() error {
 	default:
 		add("storage.verify must be size or sha256")
 	}
-	if c.Storage.ReconcileMinutes < 1 {
-		add("storage.reconcile_minutes must be at least 1")
-	}
-	if c.Storage.RetryMinSeconds < 1 || c.Storage.RetryMaxSeconds < c.Storage.RetryMinSeconds {
-		add("storage retry seconds are invalid")
+	if c.Storage.RetryForSeconds < 10 {
+		add("storage.retry_for_seconds must be at least 10")
 	}
 
 	if c.Network.Enabled {
@@ -376,23 +355,16 @@ func (c *Config) toINI() *ini.File {
 	set("camera", "bitrate", c.Camera.Bitrate)
 
 	set("recording", "directory", c.Recording.Directory)
-	set("recording", "segment_minutes", strconv.Itoa(c.Recording.SegmentMinutes))
 	set("recording", "keep_local_days", strconv.Itoa(c.Recording.KeepLocalDays))
-	set("recording", "min_free_mb", strconv.Itoa(c.Recording.MinFreeMB))
+	set("recording", "free_space", c.Recording.FreeSpace)
 	set("recording", "faststart", strconv.FormatBool(c.Recording.Faststart))
 
-	set("motion", "enabled", strconv.FormatBool(c.Motion.Enabled))
 	set("motion", "width", strconv.Itoa(c.Motion.Width))
 	set("motion", "height", strconv.Itoa(c.Motion.Height))
 	set("motion", "fps", strconv.Itoa(c.Motion.FPS))
 	set("motion", "threshold_percent", strconv.FormatFloat(c.Motion.ThresholdPercent, 'f', -1, 64))
-	set("motion", "pixel_threshold", strconv.Itoa(c.Motion.PixelThreshold))
 	set("motion", "cooldown_seconds", strconv.Itoa(c.Motion.CooldownSeconds))
-	set("motion", "warmup_seconds", strconv.Itoa(c.Motion.WarmupSeconds))
-	set("motion", "min_motion_frames", strconv.Itoa(c.Motion.MinMotionFrames))
-	set("motion", "frame_timeout_seconds", strconv.Itoa(c.Motion.FrameTimeoutSeconds))
-	set("motion", "frozen_restart_seconds", strconv.Itoa(c.Motion.FrozenRestartSeconds))
-	set("motion", "idle_restart_minutes", strconv.Itoa(c.Motion.IdleRestartMinutes))
+	set("motion", "motion_for_frames", strconv.Itoa(c.Motion.MotionForFrames))
 
 	set("storage", "host", c.Storage.Host)
 	set("storage", "port", strconv.Itoa(c.Storage.Port))
@@ -402,9 +374,7 @@ func (c *Config) toINI() *ini.File {
 	set("storage", "known_hosts", c.Storage.KnownHosts)
 	set("storage", "state_file", c.Storage.StateFile)
 	set("storage", "verify", c.Storage.Verify)
-	set("storage", "reconcile_minutes", strconv.Itoa(c.Storage.ReconcileMinutes))
-	set("storage", "retry_min_seconds", strconv.Itoa(c.Storage.RetryMinSeconds))
-	set("storage", "retry_max_seconds", strconv.Itoa(c.Storage.RetryMaxSeconds))
+	set("storage", "retry_for_seconds", strconv.Itoa(c.Storage.RetryForSeconds))
 
 	set("network", "enabled", strconv.FormatBool(c.Network.Enabled))
 	set("network", "interface", c.Network.Interface)

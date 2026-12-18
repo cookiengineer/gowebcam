@@ -176,9 +176,10 @@ func IdleArgs(cfg *config.Config, inputFormat string) []string {
 }
 
 // RecordArgs returns the ffmpeg command used for an active recording session.
-// It writes 10-minute MP4 segments into pattern and simultaneously emits the
-// low-resolution grayscale frames used for continued motion detection.
-func RecordArgs(cfg *config.Config, inputFormat, encoder, pattern string) []string {
+// It writes MP4 segments of segmentDuration into pattern and simultaneously
+// emits the low-resolution grayscale frames used for continued motion
+// detection.
+func RecordArgs(cfg *config.Config, inputFormat, encoder, pattern string, segmentDuration time.Duration) []string {
 	args := append(baseArgs(), inputArgs(cfg, inputFormat)...)
 	args = append(args, "-map", "0:v", "-an")
 
@@ -202,7 +203,7 @@ func RecordArgs(cfg *config.Config, inputFormat, encoder, pattern string) []stri
 
 	args = append(args,
 		"-f", "segment",
-		"-segment_time", strconv.Itoa(cfg.Recording.SegmentMinutes*60),
+		"-segment_time", strconv.Itoa(int(segmentDuration/time.Second)),
 		"-reset_timestamps", "1",
 		"-segment_format", "mp4",
 		"-strftime", "1",

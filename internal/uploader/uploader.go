@@ -35,6 +35,9 @@ const (
 	StatusFailed     = "failed"
 	stateVersion     = 1
 	remotePartSuffix = ".part"
+
+	reconcileInterval = 5 * time.Minute
+	retryMinInterval  = 10 * time.Second
 )
 
 type File struct {
@@ -240,8 +243,7 @@ func (u *Uploader) Run(ctx context.Context) error {
 		if err := u.Scan(); err != nil {
 			u.log.Warn("recording scan failed", "error", err)
 		}
-		interval := time.Duration(u.cfg.Storage.ReconcileMinutes) * time.Minute
-		if time.Since(u.lastReconcile) >= interval {
+		if time.Since(u.lastReconcile) >= reconcileInterval {
 			u.reconcile(ctx)
 		}
 		u.Cleanup()
@@ -476,8 +478,8 @@ func (p *progressReader) Read(b []byte) (int, error) {
 }
 
 func (u *Uploader) backoff(attempts int) time.Duration {
-	min := time.Duration(u.cfg.Storage.RetryMinSeconds) * time.Second
-	max := time.Duration(u.cfg.Storage.RetryMaxSeconds) * time.Second
+	min := retryMinInterval
+	max := time.Duration(u.cfg.Storage.RetryForSeconds) * time.Second
 	if attempts < 1 {
 		attempts = 1
 	}
@@ -643,12 +645,16 @@ func (u *Uploader) reconcile(ctx context.Context) {
 // retention period, and frees space when the filesystem runs low.
 func (u *Uploader) Cleanup() {
 	keepDays := u.cfg.Recording.KeepLocalDays
-	free, err := disk.FreeMB(u.cfg.Recording.Directory)
+	free, err := disk.FreeBytes(u.cfg.Recording.Directory)
 	if err != nil {
 		u.log.Warn("disk free check failed", "error", err)
 		return
 	}
-	minFree := uint64(u.cfg.Recording.MinFreeMB)
+	minFree, err := config.ParseByteSize(u.cfg.Recording.FreeSpace)
+	if err != nil {
+		u.log.Warn("invalid recording free space", "error", err)
+		return
+	}
 
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -696,7 +702,7 @@ func (u *Uploader) Cleanup() {
 		}
 		u.log.Info("removed local recording copy", "file", c.name, "reason", reason)
 		if free < minFree {
-			if newFree, err := disk.FreeMB(u.cfg.Recording.Directory); err == nil {
+			if newFree, err := disk.FreeBytes(u.cfg.Recording.Directory); err == nil {
 				free = newFree
 			}
 		}

@@ -27,13 +27,10 @@ type InitOptions struct {
 	Encoder     string
 	Bitrate     string
 
-	RecordingDir   string
-	SegmentMinutes int
-	KeepLocalDays  int
-	MinFreeMB      int
-	Faststart      string
-
-	Motion string
+	RecordingDir  string
+	KeepLocalDays int
+	FreeSpace     string
+	Faststart     string
 
 	StorageHost     string
 	StoragePort     int
@@ -205,20 +202,14 @@ func applyInitOptions(cfg *config.Config, o *InitOptions) {
 	if o.RecordingDir != "" {
 		cfg.Recording.Directory = o.RecordingDir
 	}
-	if o.SegmentMinutes > 0 {
-		cfg.Recording.SegmentMinutes = o.SegmentMinutes
-	}
 	if o.KeepLocalDays >= 0 {
 		cfg.Recording.KeepLocalDays = o.KeepLocalDays
 	}
-	if o.MinFreeMB >= 0 {
-		cfg.Recording.MinFreeMB = o.MinFreeMB
+	if o.FreeSpace != "" {
+		cfg.Recording.FreeSpace = o.FreeSpace
 	}
 	if o.Faststart != "" {
 		cfg.Recording.Faststart = parseBool(o.Faststart, cfg.Recording.Faststart)
-	}
-	if o.Motion != "" {
-		cfg.Motion.Enabled = parseBool(o.Motion, cfg.Motion.Enabled)
 	}
 
 	if o.StorageHost != "" {
@@ -284,16 +275,12 @@ func promptInit(cfg *config.Config, o *InitOptions) error {
 	cfg.Camera.Bitrate = p.String("Video bitrate", cfg.Camera.Bitrate)
 
 	cfg.Recording.Directory = p.String("Local recording directory", cfg.Recording.Directory)
-	cfg.Recording.SegmentMinutes = p.Int("Segment length in minutes", cfg.Recording.SegmentMinutes)
 	cfg.Recording.KeepLocalDays = p.Int("Keep uploaded local copies for days (0 = forever)", cfg.Recording.KeepLocalDays)
-	cfg.Recording.MinFreeMB = p.Int("Minimum free space in MiB", cfg.Recording.MinFreeMB)
+	cfg.Recording.FreeSpace = p.String("Minimum free space (e.g. 1GB)", cfg.Recording.FreeSpace)
 	cfg.Recording.Faststart = p.Bool("Remux with faststart", cfg.Recording.Faststart)
 
-	cfg.Motion.Enabled = p.Bool("Enable motion detection", cfg.Motion.Enabled)
-	if cfg.Motion.Enabled {
-		cfg.Motion.ThresholdPercent = float64(p.Int("Motion threshold percent (x100)", int(cfg.Motion.ThresholdPercent*100))) / 100
-		cfg.Motion.CooldownSeconds = p.Int("Stop after this many seconds without motion", cfg.Motion.CooldownSeconds)
-	}
+	cfg.Motion.ThresholdPercent = float64(p.Int("Motion threshold percent (x100)", int(cfg.Motion.ThresholdPercent*100))) / 100
+	cfg.Motion.CooldownSeconds = p.Int("Stop after this many seconds without motion", cfg.Motion.CooldownSeconds)
 
 	fmt.Println()
 	fmt.Println("Storage server (SSH/SFTP):")

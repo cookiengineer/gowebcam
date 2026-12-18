@@ -110,12 +110,14 @@ func Doctor(ctx context.Context, cfg *config.Config) error {
 		}
 	}
 
-	if free, err := disk.FreeMB(cfg.Recording.Directory); err != nil {
+	if free, err := disk.FreeBytes(cfg.Recording.Directory); err != nil {
 		res.failf("disk free check: %v", err)
-	} else if free < uint64(cfg.Recording.MinFreeMB) {
-		res.failf("only %d MiB free; recording.min_free_mb is %d", free, cfg.Recording.MinFreeMB)
+	} else if minFree, parseErr := config.ParseByteSize(cfg.Recording.FreeSpace); parseErr != nil {
+		res.failf("recording.free_space: %v", parseErr)
+	} else if free < minFree {
+		res.failf("only %d MiB free; recording.free_space is %s", free/1024/1024, cfg.Recording.FreeSpace)
 	} else {
-		res.okf("disk space: %d MiB free", free)
+		res.okf("disk space: %d MiB free", free/1024/1024)
 	}
 
 	now := time.Now()

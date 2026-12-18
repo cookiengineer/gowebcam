@@ -19,6 +19,12 @@ import (
 	"gowebcam/internal/motion"
 )
 
+const (
+	frameTimeout  = 10 * time.Second
+	frozenRestart = 60 * time.Second
+	idleRestart   = 10 * time.Minute
+)
+
 type Recorder struct {
 	cfg         *config.Config
 	log         *slog.Logger
@@ -62,7 +68,6 @@ func New(cfg *config.Config, log *slog.Logger, onFile func(string)) (*Recorder, 
 		"encoder", encoder,
 		"resolution", fmt.Sprintf("%dx%d", cfg.Camera.Width, cfg.Camera.Height),
 		"fps", cfg.Camera.FPS,
-		"motion_enabled", cfg.Motion.Enabled,
 	)
 	return &Recorder{
 		cfg:         cfg,
@@ -87,16 +92,6 @@ func (r *Recorder) Run(ctx context.Context) error {
 			continue
 		}
 
-		if !r.cfg.Motion.Enabled {
-			if err := r.recordSession(ctx, true); err != nil && !errors.Is(err, context.Canceled) {
-				r.log.Warn("continuous recording session failed", "error", err)
-				if !sleep(ctx, 5*time.Second) {
-					return nil
-				}
-			}
-			continue
-		}
-
 		motionSeen, err := r.waitForMotion(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -113,7 +108,7 @@ func (r *Recorder) Run(ctx context.Context) error {
 		}
 
 		r.log.Info("motion detected; starting recording")
-		if err := r.recordSession(ctx, false); err != nil && !errors.Is(err, context.Canceled) {
+		if err := r.recordSession(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			r.log.Warn("recording session failed", "error", err)
 			if !sleep(ctx, 5*time.Second) {
 				return nil
@@ -167,12 +162,16 @@ func (r *Recorder) recoverOrphans() {
 }
 
 func (r *Recorder) checkDisk() error {
-	free, err := disk.FreeMB(r.cfg.Recording.Directory)
+	free, err := disk.FreeBytes(r.cfg.Recording.Directory)
 	if err != nil {
 		return err
 	}
-	if free < uint64(r.cfg.Recording.MinFreeMB) {
-		return fmt.Errorf("only %d MiB free, minimum is %d MiB", free, r.cfg.Recording.MinFreeMB)
+	minFree, err := config.ParseByteSize(r.cfg.Recording.FreeSpace)
+	if err != nil {
+		return err
+	}
+	if free < minFree {
+		return fmt.Errorf("only %d MiB free, minimum is %s", free/1024/1024, r.cfg.Recording.FreeSpace)
 	}
 	return nil
 }
@@ -189,8 +188,7 @@ func (r *Recorder) waitForMotion(ctx context.Context) (bool, error) {
 	frozenCh := make(chan struct{}, 1)
 	readerErr := make(chan error, 1)
 
-	frameTimeout := time.Duration(r.cfg.Motion.FrameTimeoutSeconds) * time.Second
-	freezeFrames := r.cfg.Motion.FrozenRestartSeconds * r.cfg.Motion.FPS
+	freezeFrames := int(frozenRestart/time.Second) * r.cfg.Motion.FPS
 
 	go func() {
 		var previous []byte
@@ -203,25 +201,23 @@ func (r *Recorder) waitForMotion(ctx context.Context) (bool, error) {
 
 			// A UVC stream can occasionally freeze without dropping the
 			// connection. Byte-identical frames are a strong signal for that.
-			if freezeFrames > 0 {
-				if previous != nil && bytes.Equal(previous, frame) {
-					identical++
-					if identical >= freezeFrames {
-						select {
-						case frozenCh <- struct{}{}:
-						default:
-						}
+			if previous != nil && bytes.Equal(previous, frame) {
+				identical++
+				if identical >= freezeFrames {
+					select {
+					case frozenCh <- struct{}{}:
+					default:
 					}
-				} else {
-					identical = 0
 				}
-				if cap(previous) < len(frame) {
-					previous = make([]byte, len(frame))
-				} else {
-					previous = previous[:len(frame)]
-				}
-				copy(previous, frame)
+			} else {
+				identical = 0
 			}
+			if cap(previous) < len(frame) {
+				previous = make([]byte, len(frame))
+			} else {
+				previous = previous[:len(frame)]
+			}
+			copy(previous, frame)
 
 			if det.Feed(frame) {
 				r.log.Debug("motion threshold crossed", "changed_percent", det.Ratio())
@@ -234,21 +230,10 @@ func (r *Recorder) waitForMotion(ctx context.Context) (bool, error) {
 		readerErr <- err
 	}()
 
-	var frameTimer *time.Timer
-	var frameTimeoutCh <-chan time.Time
-	if frameTimeout > 0 {
-		frameTimer = time.NewTimer(frameTimeout)
-		defer frameTimer.Stop()
-		frameTimeoutCh = frameTimer.C
-	}
-
-	var idleTimer *time.Timer
-	var idleRestartCh <-chan time.Time
-	if r.cfg.Motion.IdleRestartMinutes > 0 {
-		idleTimer = time.NewTimer(time.Duration(r.cfg.Motion.IdleRestartMinutes) * time.Minute)
-		defer idleTimer.Stop()
-		idleRestartCh = idleTimer.C
-	}
+	frameTimer := time.NewTimer(frameTimeout)
+	defer frameTimer.Stop()
+	idleTimer := time.NewTimer(idleRestart)
+	defer idleTimer.Stop()
 
 	for {
 		select {
@@ -259,28 +244,26 @@ func (r *Recorder) waitForMotion(ctx context.Context) (bool, error) {
 			_ = proc.Stop(10 * time.Second)
 			return true, nil
 		case <-frameCh:
-			if frameTimer != nil {
-				if !frameTimer.Stop() {
-					select {
-					case <-frameTimer.C:
-					default:
-					}
+			if !frameTimer.Stop() {
+				select {
+				case <-frameTimer.C:
+				default:
 				}
-				frameTimer.Reset(frameTimeout)
 			}
-		case <-frameTimeoutCh:
+			frameTimer.Reset(frameTimeout)
+		case <-frameTimer.C:
 			r.log.Warn("no frames from camera; restarting idle detector",
-				"timeout_seconds", r.cfg.Motion.FrameTimeoutSeconds)
+				"timeout_seconds", int(frameTimeout/time.Second))
 			_ = proc.Stop(10 * time.Second)
 			return false, nil
 		case <-frozenCh:
 			r.log.Warn("camera image has been static; restarting idle detector",
-				"seconds", r.cfg.Motion.FrozenRestartSeconds)
+				"seconds", int(frozenRestart/time.Second))
 			_ = proc.Stop(10 * time.Second)
 			return false, nil
-		case <-idleRestartCh:
+		case <-idleTimer.C:
 			r.log.Info("periodic idle detector restart",
-				"minutes", r.cfg.Motion.IdleRestartMinutes)
+				"minutes", int(idleRestart/time.Minute))
 			_ = proc.Stop(10 * time.Second)
 			return false, nil
 		case <-proc.Done():
@@ -300,7 +283,7 @@ func (r *Recorder) waitForMotion(ctx context.Context) (bool, error) {
 	}
 }
 
-func (r *Recorder) recordSession(ctx context.Context, continuous bool) error {
+func (r *Recorder) recordSession(ctx context.Context) error {
 	if err := r.checkDisk(); err != nil {
 		return err
 	}
@@ -311,18 +294,22 @@ func (r *Recorder) recordSession(ctx context.Context, continuous bool) error {
 	}
 	pattern := filepath.Join(tmpDir, "%Y-%m-%d_%H-%M-%S.mp4")
 
-	proc, err := camera.Start(camera.RecordArgs(r.cfg, r.inputFormat, r.encoder, pattern), r.log)
+	proc, err := camera.Start(camera.RecordArgs(r.cfg, r.inputFormat, r.encoder, pattern, motionSegmentDuration), r.log)
 	if err != nil {
 		_ = os.RemoveAll(tmpDir)
 		return err
 	}
+
+	tracker := newMotionTracker(r.cfg.Motion.FPS, motionRetainDuration)
 
 	det := motion.New(r.cfg.Motion)
 	motionCh := make(chan struct{}, 1)
 	readerErr := make(chan error, 1)
 	go func() {
 		err := camera.ReadFrames(proc.Stdout, r.cfg.Motion.Width, r.cfg.Motion.Height, func(frame []byte) {
-			if det.Feed(frame) {
+			active := det.Feed(frame)
+			tracker.Feed(time.Now(), active)
+			if active {
 				select {
 				case motionCh <- struct{}{}:
 				default:
@@ -332,14 +319,15 @@ func (r *Recorder) recordSession(ctx context.Context, continuous bool) error {
 		readerErr <- err
 	}()
 
-	promoted := map[string]bool{}
+	decided := map[string]bool{}
 	lastMotion := time.Now()
 	cooldown := time.Duration(r.cfg.Motion.CooldownSeconds) * time.Second
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
-	r.log.Info("recording session started", "directory", tmpDir, "continuous", continuous)
+	r.log.Info("recording session started", "directory", tmpDir)
 	sessionErr := error(nil)
+	readerDone := false
 
 loop:
 	for {
@@ -350,6 +338,7 @@ loop:
 		case <-motionCh:
 			lastMotion = time.Now()
 		case err := <-readerErr:
+			readerDone = true
 			if errors.Is(err, io.EOF) {
 				sessionErr = nil
 			} else {
@@ -365,12 +354,12 @@ loop:
 			sessionErr = waitErr
 			break loop
 		case <-ticker.C:
-			r.promoteCompleted(tmpDir, false, promoted)
+			r.processMotionSegments(tmpDir, false, time.Time{}, tracker, decided)
 			if err := r.checkDisk(); err != nil {
 				r.log.Warn("low disk space during recording; stopping session", "error", err)
 				break loop
 			}
-			if !continuous && time.Since(lastMotion) >= cooldown {
+			if time.Since(lastMotion) >= cooldown {
 				r.log.Info("no motion during cooldown; stopping recording",
 					"idle_seconds", int(time.Since(lastMotion).Seconds()))
 				break loop
@@ -379,7 +368,14 @@ loop:
 	}
 
 	_ = proc.Stop(20 * time.Second)
-	r.promoteCompleted(tmpDir, true, promoted)
+	if !readerDone {
+		select {
+		case <-readerErr:
+		case <-time.After(3 * time.Second):
+		}
+	}
+	tracker.Finish()
+	r.processMotionSegments(tmpDir, true, time.Now(), tracker, decided)
 	if err := os.RemoveAll(tmpDir); err != nil {
 		r.log.Warn("remove session temp dir failed", "directory", tmpDir, "error", err)
 	}
@@ -390,10 +386,83 @@ loop:
 	return sessionErr
 }
 
-func (r *Recorder) promoteCompleted(tmpDir string, all bool, promoted map[string]bool) {
+func (r *Recorder) processMotionSegments(tmpDir string, all bool, endTime time.Time, tracker *motionTracker, decided map[string]bool) {
+	names := segmentNames(tmpDir)
+	if !all && len(names) > 0 {
+		// The newest segment may still be open; only the earlier ones are closed.
+		names = names[:len(names)-1]
+	}
+	for i, name := range names {
+		if decided[name] {
+			continue
+		}
+		start, err := segmentStart(name)
+		if err != nil {
+			r.log.Warn("cannot parse segment timestamp; keeping recording", "file", name, "error", err)
+			if err := r.promoteFile(tmpDir, name); err != nil {
+				if _, statErr := os.Stat(filepath.Join(tmpDir, name)); os.IsNotExist(statErr) {
+					decided[name] = true
+				}
+				r.log.Warn("promote recording failed", "file", name, "error", err)
+				continue
+			}
+			decided[name] = true
+			continue
+		}
+
+		end := endTime
+		if i+1 < len(names) {
+			nextStart, err := segmentStart(names[i+1])
+			if err != nil {
+				r.log.Warn("cannot parse next segment timestamp; delaying decision", "file", names[i+1], "error", err)
+				continue
+			}
+			end = nextStart
+		} else if !all {
+			continue
+		}
+		if !end.After(start) {
+			end = start.Add(motionSegmentDuration)
+		}
+		if !all && time.Since(end) < segmentSettleDelay {
+			continue
+		}
+
+		switch tracker.Verdict(start, end) {
+		case verdictPending:
+			continue
+		case verdictDiscard:
+			if err := os.Remove(filepath.Join(tmpDir, name)); err != nil && !os.IsNotExist(err) {
+				r.log.Warn("discard recording failed", "file", name, "error", err)
+				continue
+			}
+			r.log.Info("discarded recording without motion", "file", name)
+			decided[name] = true
+		case verdictKeep:
+			if err := r.promoteFile(tmpDir, name); err != nil {
+				if _, statErr := os.Stat(filepath.Join(tmpDir, name)); os.IsNotExist(statErr) {
+					decided[name] = true
+				}
+				r.log.Warn("promote recording failed", "file", name, "error", err)
+				continue
+			}
+			decided[name] = true
+		}
+	}
+
+	// The oldest remaining segment is at or after this boundary; older motion
+	// events can no longer affect future decisions.
+	if len(names) > 0 {
+		if cutoff, err := segmentStart(names[0]); err == nil {
+			tracker.PruneBefore(cutoff)
+		}
+	}
+}
+
+func segmentNames(tmpDir string) []string {
 	entries, err := os.ReadDir(tmpDir)
 	if err != nil {
-		return
+		return nil
 	}
 	var names []string
 	for _, entry := range entries {
@@ -403,20 +472,7 @@ func (r *Recorder) promoteCompleted(tmpDir string, all bool, promoted map[string
 		names = append(names, entry.Name())
 	}
 	sort.Strings(names)
-	if !all && len(names) > 0 {
-		// The newest segment may still be open; only the earlier ones are closed.
-		names = names[:len(names)-1]
-	}
-	for _, name := range names {
-		if promoted[name] {
-			continue
-		}
-		if err := r.promoteFile(tmpDir, name); err != nil {
-			r.log.Warn("promote recording failed", "file", name, "error", err)
-			continue
-		}
-		promoted[name] = true
-	}
+	return names
 }
 
 func (r *Recorder) promoteFile(tmpDir, name string) error {

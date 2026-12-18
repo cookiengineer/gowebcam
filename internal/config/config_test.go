@@ -23,7 +23,11 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	cfg.Network.SSID = "test-net"
 	cfg.Network.Password = "p@ss;word#with spaces"
 	cfg.Network.CheckHost = "192.168.0.30"
+	cfg.Recording.KeepLocalDays = 9
+	cfg.Recording.FreeSpace = "2gb"
 	cfg.Motion.CooldownSeconds = 15
+	cfg.Motion.MotionForFrames = 4
+	cfg.Storage.RetryForSeconds = 120
 
 	if err := cfg.Save(path); err != nil {
 		t.Fatal(err)
@@ -46,8 +50,40 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if loaded.Network.Password != "p@ss;word#with spaces" || loaded.Network.SSID != "test-net" {
 		t.Fatalf("network did not round-trip: %+v", loaded.Network)
 	}
-	if loaded.Motion.CooldownSeconds != 15 {
+	if loaded.Recording.KeepLocalDays != 9 || loaded.Recording.FreeSpace != "2gb" {
+		t.Fatalf("recording did not round-trip: %+v", loaded.Recording)
+	}
+	if loaded.Motion.CooldownSeconds != 15 || loaded.Motion.MotionForFrames != 4 {
 		t.Fatalf("motion did not round-trip: %+v", loaded.Motion)
+	}
+	if loaded.Storage.RetryForSeconds != 120 {
+		t.Fatalf("storage did not round-trip: %+v", loaded.Storage)
+	}
+}
+
+func TestParseByteSize(t *testing.T) {
+	cases := map[string]uint64{
+		"1MB":  1024 * 1024,
+		"1mb":  1024 * 1024,
+		"2GB":  2 * 1024 * 1024 * 1024,
+		"2gb":  2 * 1024 * 1024 * 1024,
+		"1TB":  1024 * 1024 * 1024 * 1024,
+		"1tb":  1024 * 1024 * 1024 * 1024,
+		" 5Mb": 5 * 1024 * 1024,
+	}
+	for input, want := range cases {
+		got, err := ParseByteSize(input)
+		if err != nil {
+			t.Fatalf("ParseByteSize(%q): %v", input, err)
+		}
+		if got != want {
+			t.Fatalf("ParseByteSize(%q) = %d, want %d", input, got, want)
+		}
+	}
+	for _, input := range []string{"", "1", "1KB", "GB", "-1MB", "1.5GB"} {
+		if _, err := ParseByteSize(input); err == nil {
+			t.Fatalf("ParseByteSize(%q) should fail", input)
+		}
 	}
 }
 
@@ -100,19 +136,19 @@ func TestSetCanAddKnownKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data = []byte(strings.ReplaceAll(string(data), "frame_timeout_seconds = 10\n", ""))
+	data = []byte(strings.ReplaceAll(string(data), "cooldown_seconds = 60\n", ""))
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Set(path, "motion", "frame_timeout_seconds", "12"); err != nil {
+	if err := Set(path, "motion", "cooldown_seconds", "12"); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Motion.FrameTimeoutSeconds != 12 {
-		t.Fatalf("frame timeout = %d, want 12", cfg.Motion.FrameTimeoutSeconds)
+	if cfg.Motion.CooldownSeconds != 12 {
+		t.Fatalf("cooldown = %d, want 12", cfg.Motion.CooldownSeconds)
 	}
 	if err := Set(path, "motion", "not_a_real_key", "1"); err == nil {
 		t.Fatal("unknown key should be rejected")

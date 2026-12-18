@@ -111,11 +111,9 @@ func cmdInit(args []string) {
 	fs.StringVar(&opts.Encoder, "encoder", "", "auto, h264_v4l2m2m, copy or x264")
 	fs.StringVar(&opts.Bitrate, "bitrate", "", "video bitrate, e.g. 4M")
 	fs.StringVar(&opts.RecordingDir, "recording-dir", "", "local recording directory")
-	fs.IntVar(&opts.SegmentMinutes, "segment-minutes", 0, "segment length in minutes")
 	fs.IntVar(&opts.KeepLocalDays, "keep-local-days", -1, "days to keep uploaded local copies (0 = forever)")
-	fs.IntVar(&opts.MinFreeMB, "min-free-mb", -1, "minimum free disk space in MiB")
+	fs.StringVar(&opts.FreeSpace, "free-space", "", "minimum free disk space, e.g. 1GB")
 	fs.StringVar(&opts.Faststart, "faststart", "", "remux uploads with faststart (true/false)")
-	fs.StringVar(&opts.Motion, "motion", "", "enable motion detection (true/false)")
 	fs.StringVar(&opts.StorageHost, "storage-host", "", "storage server host")
 	fs.IntVar(&opts.StoragePort, "storage-port", 0, "storage server SSH port")
 	fs.StringVar(&opts.StorageUser, "storage-user", "", "storage server SSH user")
@@ -153,17 +151,16 @@ func printConfig(cfg *config.Config) {
 	fmt.Printf("device = %s\nwidth = %d\nheight = %d\nfps = %d\ninput_format = %s\nencoder = %s\nbitrate = %s\n\n",
 		cfg.Camera.Device, cfg.Camera.Width, cfg.Camera.Height, cfg.Camera.FPS,
 		cfg.Camera.InputFormat, cfg.Camera.Encoder, cfg.Camera.Bitrate)
-	fmt.Printf("[recording]\ndirectory = %s\nsegment_minutes = %d\nkeep_local_days = %d\nmin_free_mb = %d\nfaststart = %t\n\n",
-		cfg.Recording.Directory, cfg.Recording.SegmentMinutes, cfg.Recording.KeepLocalDays,
-		cfg.Recording.MinFreeMB, cfg.Recording.Faststart)
-	fmt.Printf("[motion]\nenabled = %t\nwidth = %d\nheight = %d\nfps = %d\nthreshold_percent = %g\npixel_threshold = %d\ncooldown_seconds = %d\nwarmup_seconds = %d\nmin_motion_frames = %d\n\n",
-		cfg.Motion.Enabled, cfg.Motion.Width, cfg.Motion.Height, cfg.Motion.FPS,
-		cfg.Motion.ThresholdPercent, cfg.Motion.PixelThreshold, cfg.Motion.CooldownSeconds,
-		cfg.Motion.WarmupSeconds, cfg.Motion.MinMotionFrames)
-	fmt.Printf("[storage]\nhost = %s\nport = %d\nuser = %s\nremote_dir = %s\nkey_file = %s\nknown_hosts = %s\nstate_file = %s\nverify = %s\nreconcile_minutes = %d\nretry_min_seconds = %d\nretry_max_seconds = %d\n\n",
+	fmt.Printf("[recording]\ndirectory = %s\nkeep_local_days = %d\nfree_space = %s\nfaststart = %t\n\n",
+		cfg.Recording.Directory, cfg.Recording.KeepLocalDays,
+		cfg.Recording.FreeSpace, cfg.Recording.Faststart)
+	fmt.Printf("[motion]\nwidth = %d\nheight = %d\nfps = %d\nthreshold_percent = %g\ncooldown_seconds = %d\nmotion_for_frames = %d\n\n",
+		cfg.Motion.Width, cfg.Motion.Height, cfg.Motion.FPS,
+		cfg.Motion.ThresholdPercent, cfg.Motion.CooldownSeconds, cfg.Motion.MotionForFrames)
+	fmt.Printf("[storage]\nhost = %s\nport = %d\nuser = %s\nremote_dir = %s\nkey_file = %s\nknown_hosts = %s\nstate_file = %s\nverify = %s\nretry_for_seconds = %d\n\n",
 		cfg.Storage.Host, cfg.Storage.Port, cfg.Storage.User, cfg.Storage.RemoteDir,
 		cfg.Storage.KeyFile, cfg.Storage.KnownHosts, cfg.Storage.StateFile, cfg.Storage.Verify,
-		cfg.Storage.ReconcileMinutes, cfg.Storage.RetryMinSeconds, cfg.Storage.RetryMaxSeconds)
+		cfg.Storage.RetryForSeconds)
 	password := ""
 	if cfg.Network.Password != "" {
 		password = "********"

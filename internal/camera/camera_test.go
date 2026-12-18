@@ -3,6 +3,7 @@ package camera
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"gowebcam/internal/config"
 )
@@ -50,7 +51,7 @@ func TestIdleArgs(t *testing.T) {
 func TestRecordArgs(t *testing.T) {
 	cfg := config.Default()
 	pattern := "/tmp/session/%Y-%m-%d_%H-%M-%S.mp4"
-	args := strings.Join(RecordArgs(cfg, "mjpeg", "h264_v4l2m2m", pattern), " ")
+	args := strings.Join(RecordArgs(cfg, "mjpeg", "h264_v4l2m2m", pattern, 10*time.Minute), " ")
 	for _, want := range []string{
 		"-c:v h264_v4l2m2m",
 		"-b:v 4M",
@@ -68,7 +69,7 @@ func TestRecordArgs(t *testing.T) {
 
 func TestRecordArgsCopy(t *testing.T) {
 	cfg := config.Default()
-	args := strings.Join(RecordArgs(cfg, "h264", "copy", "/tmp/x-%Y.mp4"), " ")
+	args := strings.Join(RecordArgs(cfg, "h264", "copy", "/tmp/x-%Y.mp4", time.Minute), " ")
 	if !strings.Contains(args, "-c:v copy") {
 		t.Fatalf("copy args missing -c:v copy: %s", args)
 	}

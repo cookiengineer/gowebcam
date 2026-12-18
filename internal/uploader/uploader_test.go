@@ -18,7 +18,7 @@ func testUploader(t *testing.T, dir string) *Uploader {
 	cfg.Recording.Directory = dir
 	cfg.Storage.StateFile = filepath.Join(dir, "state", "state.json")
 	cfg.Recording.KeepLocalDays = 1
-	cfg.Recording.MinFreeMB = 0
+	cfg.Recording.FreeSpace = "0MB"
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	u, err := New(cfg, log, network.New(cfg, log))
 	if err != nil {

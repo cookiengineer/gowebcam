@@ -11,7 +11,8 @@ using the Pi's hardware H.264 encoder.
 
 - Idle motion detection at low resolution, recording only while something moves
 - H.264 recording via the Pi hardware encoder (`h264_v4l2m2m`), with fallbacks
-- 10-minute segment rollover during long motion events
+- 60-second clips; clips without at least 2 seconds of continuous movement are
+  deleted before upload
 - Filenames in `YYYY-MM-DD_HH-MM-SS.mp4` format (local time)
 - SSH/SFTP upload with atomic `.part` filename renames, and size and state verification
 - Remote files are checked against local state on startup and periodically, so missing recordings are re-uploaded
@@ -38,8 +39,9 @@ starts. It writes MP4 segments and simultaneously emits the grayscale stream
 used for continued motion detection.
 
 A session ends after the `motion.cooldown_seconds` option without motion.
-Segments roll over every `recording.segment_minutes`. Motion recording then
-continues into the next file.
+Recordings roll over every 60 seconds. A clip is kept only when the recording
+stream contains at least 2 seconds of continuous movement; clips without
+movement (false triggers and cooldown tails) are deleted before upload.
 
 Completed files are validated with `ffprobe`, optionally remuxed with
 `+faststart` if configured, and then moved into the recording directory
@@ -65,6 +67,7 @@ cd /path/to/gowebcam;
 
 make build;          # host binaries in bin/
 make build-arm64;    # static linux/arm64 binaries in bin/linux-arm64/
+make install-remote admin@webcam:22;  # build, copy over SSH and restart webcamd
 make test;
 make vet;
 ```
@@ -100,7 +103,7 @@ video resolution, storage server, SSH credentials (used once to install the publ
 and Wi-Fi credentials.
 
 It also writes `/etc/webcamd/webcamd.ini` with mode 0600, creates the local storage
-folder `/opt/webcamd`, generates the`/etc/webcamd/id_ed25519` SSH key, pins the
+folder `/opt/webcamd`, generates the `/etc/webcamd/id_ed25519` SSH key, pins the
 server host key in `/etc/webcamd/known_hosts`, creates the remote backup directory
 and starts the `webcamd.service`.
 
@@ -111,8 +114,7 @@ The TL;DR is that `webcamctl init` automates the installation process.
 Manual Configuration is documented in the [CONFIGURATION.md](docs/CONFIGURATION.md),
 but it is heavily recommended to use the automated `webcamctl init` workflow on
 the Raspberry Pi via SSH. This way it is guaranteed that the settings work, because
-that workflow also tests the configuration end-to-end, even with a test recording
-session so that you can make sure the setup works.
+that workflow also runs the doctor checks for camera capture and storage access.
 
 ### Troubleshooting
 

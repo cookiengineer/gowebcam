@@ -8,15 +8,18 @@ import (
 
 func testConfig(w, h int) config.Motion {
 	return config.Motion{
-		Enabled:          true,
 		Width:            w,
 		Height:           h,
 		FPS:              5,
 		ThresholdPercent: 10,
-		PixelThreshold:   10,
 		CooldownSeconds:  60,
-		WarmupSeconds:    0,
-		MinMotionFrames:  1,
+		MotionForFrames:  1,
+	}
+}
+
+func warmupBackground(d *Detector, frame []byte) {
+	for i := 0; i < warmupSeconds*5; i++ {
+		d.Feed(frame)
 	}
 }
 
@@ -36,11 +39,7 @@ func TestStaticSceneDoesNotTrigger(t *testing.T) {
 func TestMovingObjectTriggers(t *testing.T) {
 	d := New(testConfig(4, 4))
 	bg := make([]byte, 16)
-	for i := 0; i < 5; i++ {
-		if d.Feed(bg) {
-			t.Fatalf("initial background triggered motion")
-		}
-	}
+	warmupBackground(d, bg)
 	moved := make([]byte, 16)
 	for i := 0; i < 8; i++ {
 		moved[i] = 255
@@ -51,10 +50,7 @@ func TestMovingObjectTriggers(t *testing.T) {
 }
 
 func TestWarmupIgnoresMotion(t *testing.T) {
-	cfg := testConfig(4, 4)
-	cfg.WarmupSeconds = 1 // 5 frames at 5 fps
-	cfg.MinMotionFrames = 1
-	d := New(cfg)
+	d := New(testConfig(4, 4))
 	bg := make([]byte, 16)
 	moved := make([]byte, 16)
 	for i := range moved {
@@ -63,7 +59,7 @@ func TestWarmupIgnoresMotion(t *testing.T) {
 	if d.Feed(bg) {
 		t.Fatal("initial frame triggered")
 	}
-	for i := 0; i < 4; i++ {
+	for i := 0; i < warmupSeconds*5-1; i++ {
 		if d.Feed(moved) {
 			t.Fatalf("motion during warmup on frame %d", i)
 		}

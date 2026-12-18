@@ -6,6 +6,11 @@ import (
 	"gowebcam/internal/config"
 )
 
+const (
+	pixelThreshold = 25
+	warmupSeconds  = 3
+)
+
 // Detector implements a lightweight background-subtraction motion detector.
 // It works on raw grayscale frames (one byte per pixel) and is deliberately
 // dependency-free so it can be built with CGO_ENABLED=0.
@@ -25,17 +30,13 @@ type Detector struct {
 }
 
 func New(cfg config.Motion) *Detector {
-	warmup := cfg.WarmupSeconds * cfg.FPS
-	if warmup < 0 {
-		warmup = 0
-	}
 	return &Detector{
 		width:            cfg.Width,
 		height:           cfg.Height,
-		pixelThreshold:   cfg.PixelThreshold,
+		pixelThreshold:   pixelThreshold,
 		thresholdPercent: cfg.ThresholdPercent,
-		minFrames:        cfg.MinMotionFrames,
-		warmupFrames:     warmup,
+		minFrames:        cfg.MotionForFrames,
+		warmupFrames:     warmupSeconds * cfg.FPS,
 		alpha:            0.05,
 	}
 }

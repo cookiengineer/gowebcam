@@ -22,15 +22,20 @@ ls -lh /home/$USER/Webcam_Backup;
 ```
 
 Motion detection can be simulated without touching the scene by changing a
-camera control while the idle detector runs:
+camera control repeatedly while the idle detector runs (the repeated changes
+also cover the recording detector's initial 3-second warmup):
 
 ```sh
-sudo v4l2-ctl -d /dev/video0 --set-ctrl=brightness=255;
-sleep 3;
-sudo v4l2-ctl -d /dev/video0 --set-ctrl=brightness=128;
+for i in 1 2 3 4 5 6 7 8; do
+  sudo v4l2-ctl -d /dev/video0 --set-ctrl=brightness=255;
+  sleep 1;
+  sudo v4l2-ctl -d /dev/video0 --set-ctrl=brightness=128;
+  sleep 1;
+done
 ```
 
-A recording should start, stop after the cooldown and appear on the server.
+A recording should start, retain a clip containing at least 2 seconds of
+continuous movement, stop after the cooldown, and appear on the server.
 
 # Troubleshooting
 
@@ -40,9 +45,9 @@ A recording should start, stop after the cooldown and appear on the server.
   v4l2m2m` and `v4l2-ctl -d /dev/video11 --info`. The daemon falls back to
   `libx264` if the encoder test fails.
 - **No motion recordings**: lower `motion.threshold_percent`, check the
-  `motion detected` log lines, and remember the first
-  `motion.warmup_seconds` are ignored. If the service is active but the
-  camera stream has gone stale, the idle watchdog restarts it automatically;
+  `motion detected` log lines, and remember the first 3 seconds are ignored
+  while the detector warms up. If the service is active but the camera stream
+  has gone stale, the idle watchdog restarts it automatically;
   `sudo systemctl restart webcamd` forces this immediately.
 - **Uploads not happening**: run `sudo webcamctl storage test` and inspect
   `journalctl -u webcamd`. The state file records the last error and retry

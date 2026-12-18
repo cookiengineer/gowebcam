@@ -10,6 +10,8 @@ sudo webcamctl init --non-interactive \
   --height 720 \
   --fps 30 \
   --recording-dir /opt/webcamd \
+  --keep-local-days 7 \
+  --free-space 1GB \
   --storage-host 192.168.0.30 \
   --storage-port 22 \
   --storage-user admin \
@@ -42,25 +44,17 @@ bitrate      = 4M
 
 [recording]
 directory       = /opt/webcamd
-segment_minutes = 10
-keep_local_days = 3
-min_free_mb     = 1000
+keep_local_days = 7
+free_space      = 1GB
 faststart       = true
 
 [motion]
-enabled           = true
 width             = 160
 height            = 120
 fps               = 5
 threshold_percent = 1.5
-pixel_threshold   = 25
 cooldown_seconds  = 60
-warmup_seconds    = 3
-min_motion_frames = 2
-; self-healing idle detector
-frame_timeout_seconds  = 10
-frozen_restart_seconds = 60
-idle_restart_minutes   = 10
+motion_for_frames = 2
 
 [storage]
 host              = 192.168.0.30
@@ -71,9 +65,7 @@ key_file          = /etc/webcamd/id_ed25519
 known_hosts       = /etc/webcamd/known_hosts
 state_file        = /var/lib/webcamd/state.json
 verify            = size
-reconcile_minutes = 5
-retry_min_seconds = 5
-retry_max_seconds = 300
+retry_for_seconds = 300
 
 [network]
 enabled                    = false
@@ -102,14 +94,20 @@ Notes:
   two CPU cores at 30 fps. The camera may drop to 24 fps in low light because
   of auto-exposure (this is expected).
 - `restart_networkmanager` defaults to `false`. Enabling it can briefly affect
-  the LAN interface. Leave it off unless you really need the it with a flaky
+  the LAN interface. Leave it off unless you really need it with a flaky
   Wi-Fi connection.
 - The Wi-Fi connection is given route metric 600, so the wired LAN (metric
   100) stays the preferred connection.
 - The idle detector self-heals. It restarts ffmpeg if no frames arrive for
-  `motion.frame_timeout_seconds`. If the raw gray frames are byte-identical
-  for `motion.frozen_restart_seconds`, or every `motion.idle_restart_minutes`.
-  Set any of these to 0 to disable that watchdog.
+  10 seconds, if the raw gray frames are byte-identical for 60 seconds, or
+  every 10 minutes.
+- Motion detection uses a fixed pixel threshold of 25 and ignores the first
+  3 seconds of each stream while the detector warms up.
+- Recordings are split into fixed 60-second clips. A clip is kept only if the
+  recording stream contains at least 2 seconds of continuous movement; clips
+  without movement are deleted before validation and upload.
+- `recording.free_space` accepts MB, GB and TB units case-insensitively, for
+  example `1MB`, `2gb` or `1TB`.
 
 The interactive `webcamctl init` configures Wi-Fi. To change the Wi-Fi
 connection settings later:
@@ -152,12 +150,12 @@ Most commands read the `/etc/webcamd/webcamd.ini` and therefore need to be run w
 2. The uploader connects with the pinned host key and the ed25519 key.
 3. It writes `<name>.mp4.part` on the server, closes it, then  renames it to
    `<name>.mp4` and verifies the remote size.
-4. On startup and every `reconcile_minutes`, the remote directory is listed.
+4. On startup and every 5 minutes, the remote directory is listed.
    A local file whose remote counterpart is missing or has a different size is
    queued again. A matching remote file marks the local entry uploaded.
-5. Uploaded local copies are deleted after `keep_local_days`, or earlier when
-   free disk space drops below `min_free_mb`. Unconfirmed files are never
-   deleted.
+5. Uploaded local copies are deleted after `keep_local_days` (`0` keeps them
+   until disk cleanup is needed), or earlier when free disk space drops below
+   `recording.free_space`. Unconfirmed files are never deleted.
 6. On startup, any segments left in `.inprogress` by a crash are validated and
    promoted if possible. A truncated current MP4 is moved to `.corrupt`
    instead of being uploaded as a broken file.
